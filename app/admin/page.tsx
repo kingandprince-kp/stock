@@ -9,6 +9,8 @@ import {
 import { supabase } from "@/app/lib/supabase";
 import SaltBoyAdmin from "./salt-boy-admin";
 import HideStoreAction from "./hide-store-action";
+import { updateStoreCoordinates, parseManualCoordinates } from "./store-coordinates";
+import CoordinateInputs from "./coordinate-inputs";
 
 type InventoryReport = {
   id: number;
@@ -175,9 +177,17 @@ type Store = {
   city: string | null;
   store_type: string | null;
   is_active: boolean;
+  latitude: number | null;
+  longitude: number | null;
+  coordinate_precision: number | null;
+  coordinate_error: string | null;
+  address: string | null;
+  coordinate_address: string | null;
 };
 
 type EditableStore = {
+  manualLatitude?: string;
+  manualLongitude?: string;
   id: number;
   prefecture: string;
   city: string | null;
@@ -247,6 +257,8 @@ type AdminTab =
   | "sales";
 
 type RequestEdit = {
+  manualLatitude: string;
+  manualLongitude: string;
   requestId: number;
   prefecture: string;
   city: string;
@@ -478,6 +490,8 @@ export default function AdminPage() {
 
   const [requestProcessingId, setRequestProcessingId] =
     useState<number | null>(null);
+
+  const [coordinateProcessingId, setCoordinateProcessingId] = useState<number | null>(null);
 
   const [requestEdit, setRequestEdit] =
     useState<RequestEdit | null>(null);
@@ -897,7 +911,7 @@ export default function AdminPage() {
           const rows: Store[] = [];
           for (let offset = 0; ; offset += 1000) {
             const result = await supabase.from("stores")
-              .select("id,name,chain_name,prefecture,city,store_type,is_active")
+              .select("id,name,chain_name,prefecture,city,store_type,is_active,latitude,longitude,coordinate_precision,coordinate_error,address,coordinate_address")
               .order("id").range(offset, offset + 999);
             if (result.error) return { data: null, error: result.error };
             rows.push(...result.data as Store[]);
@@ -1253,6 +1267,8 @@ export default function AdminPage() {
 
     setRequestEdit({
       requestId: request.id,
+      manualLatitude: "",
+      manualLongitude: "",
 
       prefecture: online
         ? "オンライン"
@@ -1289,6 +1305,20 @@ export default function AdminPage() {
   // 店舗リクエスト承認
   // =========================================
 
+  async function handleRefreshStoreCoordinates(storeId: number) {
+    if (coordinateProcessingId !== null) return;
+    setCoordinateProcessingId(storeId);
+    setMessage("");
+    setErrorMessage("");
+    let result = "";
+    let failure = "";
+    try { result = await updateStoreCoordinates(storeId); }
+    catch (cause) { failure = cause instanceof Error ? cause.message : "座標を取得できませんでした。"; }
+    await loadAdminData();
+    if (failure) setErrorMessage(failure); else setMessage(result);
+    setCoordinateProcessingId(null);
+  }
+
   async function handleApproveRequest() {
     if (!requestEdit) return;
 
@@ -1311,6 +1341,10 @@ export default function AdminPage() {
       return;
     }
 
+    let manualPoint;
+    try { manualPoint = requestEdit.storeType === "physical" ? parseManualCoordinates(requestEdit.manualLatitude, requestEdit.manualLongitude) : undefined; }
+    catch (cause) { setErrorMessage(cause instanceof Error ? cause.message : "座標を確認してください。"); return; }
+
     const confirmed =
       window.confirm(
         `${requestEdit.chainName ? `${requestEdit.chainName} ` : ""}${requestEdit.name}\n\nこの内容で店舗を正式登録しますか？`
@@ -1325,7 +1359,7 @@ export default function AdminPage() {
     setMessage("");
     setErrorMessage("");
 
-    const { error } =
+    const { data: addedStoreId, error } =
       await supabase.rpc(
         "approve_store_request_admin",
         {
@@ -1408,13 +1442,16 @@ export default function AdminPage() {
       return;
     }
 
+    let coordinateMessage = "";
+    let coordinateError = "";
+    if (requestEdit.storeType === "physical") {
+      try { coordinateMessage = await updateStoreCoordinates(Number(addedStoreId), manualPoint); }
+      catch (cause) { coordinateError = cause instanceof Error ? cause.message : "座標を取得できませんでした。"; }
+    }
     setRequestEdit(null);
-
     await loadAdminData();
-
-    setMessage(
-      "店舗追加リクエストを承認し、storesに正式登録しました。"
-    );
+    setMessage("店舗を正式登録しました。" + coordinateMessage);
+    if (coordinateError) setErrorMessage("店舗の登録は完了しましたが、" + coordinateError + " 店舗追加の処理済み履歴から座標を再取得できます。");
 
     setRequestProcessingId(null);
   }
@@ -1567,6 +1604,8 @@ export default function AdminPage() {
 
     setApprovedStoreEdit({
       ...row,
+      manualLatitude: "",
+      manualLongitude: "",
       store_type:
         row.store_type === "online"
           ? "online"
@@ -1586,6 +1625,10 @@ export default function AdminPage() {
       setErrorMessage("店舗名は必須です。");
       return;
     }
+
+    let manualPoint;
+    try { manualPoint = approvedStoreEdit.store_type === "physical" ? parseManualCoordinates(approvedStoreEdit.manualLatitude, approvedStoreEdit.manualLongitude) : undefined; }
+    catch (cause) { setErrorMessage(cause instanceof Error ? cause.message : "座標を確認してください。"); return; }
 
     setApprovedStoreSaving(true);
     setMessage("");
@@ -1617,15 +1660,20 @@ export default function AdminPage() {
         }
       );
 
-    setApprovedStoreSaving(false);
-
     if (error) {
+      setApprovedStoreSaving(false);
       setErrorMessage(
         `店舗情報を更新できませんでした: ${error.message}`
       );
       return;
     }
 
+    let coordinateMessage = "";
+    let coordinateError = "";
+    if (approvedStoreEdit.store_type === "physical") {
+      try { coordinateMessage = await updateStoreCoordinates(approvedStoreEdit.id, manualPoint); }
+      catch (cause) { coordinateError = cause instanceof Error ? cause.message : "座標を取得できませんでした。"; }
+    }
     setApprovedStoreEdit(null);
 
     // 店舗一覧を含む管理画面データを再取得。
@@ -1633,8 +1681,10 @@ export default function AdminPage() {
     await loadAdminData();
 
     setMessage(
-      "登録店舗を更新しました。変更履歴にも記録されています。"
+      "登録店舗を更新しました。変更履歴にも記録されています。" + coordinateMessage
     );
+    if (coordinateError) setErrorMessage("店舗情報の更新は完了しましたが、" + coordinateError);
+    setApprovedStoreSaving(false);
   }
 
   async function handleDeleteStoreRequestHistory(ids: number[]) {
@@ -2572,6 +2622,8 @@ export default function AdminPage() {
               processingId={requestProcessingId}
               onDeleteProcessed={handleDeleteStoreRequestHistory}
               onEditApprovedStore={handleOpenApprovedStoreEdit}
+              onRefreshCoordinates={handleRefreshStoreCoordinates}
+              coordinateProcessingId={coordinateProcessingId}
               approvedStoreEdit={approvedStoreEdit}
               setApprovedStoreEdit={setApprovedStoreEdit}
               approvedStoreEditLoading={approvedStoreEditLoading}
@@ -5145,6 +5197,8 @@ function StoreRequestsTab({
   processingId,
   onDeleteProcessed,
   onEditApprovedStore,
+  onRefreshCoordinates,
+  coordinateProcessingId,
   approvedStoreEdit,
   setApprovedStoreEdit,
   approvedStoreEditLoading,
@@ -5168,6 +5222,8 @@ function StoreRequestsTab({
   processingId: number | null;
   onDeleteProcessed: (ids: number[]) => void;
   onEditApprovedStore: (storeId: number) => void;
+  onRefreshCoordinates: (storeId: number) => Promise<void>;
+  coordinateProcessingId: number | null;
   approvedStoreEdit: EditableStore | null;
   setApprovedStoreEdit: React.Dispatch<
     React.SetStateAction<EditableStore | null>
@@ -5720,6 +5776,8 @@ const response = await fetch(
                         }
                       />
 
+                      {edit.storeType === "physical" && <CoordinateInputs latitude={edit.manualLatitude} longitude={edit.manualLongitude} disabled={processingId === edit.requestId} onChange={(manualLatitude, manualLongitude) => setEdit({ ...edit, manualLatitude, manualLongitude })} />}
+
                       <AdminInput
                         label="電話番号"
                         value={edit.phone}
@@ -5943,6 +6001,8 @@ const response = await fetch(
             ))}
           </div>
 
+          {approvedStoreEdit.store_type === "physical" && <CoordinateInputs latitude={approvedStoreEdit.manualLatitude ?? ""} longitude={approvedStoreEdit.manualLongitude ?? ""} disabled={approvedStoreSaving} onChange={(manualLatitude, manualLongitude) => setApprovedStoreEdit({ ...approvedStoreEdit, manualLatitude, manualLongitude })} />}
+
           <button
             type="button"
             disabled={approvedStoreSaving}
@@ -6015,6 +6075,16 @@ const response = await fetch(
                         💬 {request.comment}
                       </div>
                     )}
+
+                    {request.status === "approved" && request.approved_store_id && (() => {
+                      const store = stores.find((item) => item.id === request.approved_store_id);
+                      if (store?.store_type !== "physical") return null;
+                      const current = store.coordinate_address === store.address && store.latitude != null && store.longitude != null;
+                      return <div className="mt-3 rounded-xl border border-gray-200 bg-gray-50 p-3 text-sm">
+                        <p>現在地検索の座標: {store.coordinate_error ? "取得失敗: " + store.coordinate_error : current ? (store.coordinate_precision === 8 ? "取得済み(番地の位置)" : "取得済み(町域の概算位置)") : "未取得"}</p>
+                        <button type="button" disabled={coordinateProcessingId !== null} onClick={() => void onRefreshCoordinates(store.id)} className="mt-2 rounded-xl border border-[#bba7b8] bg-white px-4 py-2 font-bold disabled:opacity-50">{coordinateProcessingId === store.id ? "座標を取得中…" : "座標を取得・更新"}</button>
+                      </div>;
+                    })()}
 
                     {request.status === "approved" &&
                       request.approved_store_id && (

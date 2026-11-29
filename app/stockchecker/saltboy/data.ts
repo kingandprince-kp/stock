@@ -19,6 +19,7 @@ export type Store = {
   billboard_status: string | null;
   latitude?: number | null;
   longitude?: number | null;
+  coordinate_precision?: number | null;
 };
 
 export type Product = { id: number; name: string; catalog_number: string };
@@ -75,7 +76,7 @@ export async function loadDirectory(): Promise<Directory> {
       const stores: DirectoryRow[] = [];
       for (let offset = 0; ; offset += 1000) {
         const result = await db.from("stores")
-          .select("id,name,chain_name,prefecture,city,address,phone,business_hours,official_url,online_url,oricon_target,billboard_status,is_active,store_type")
+          .select("id,name,chain_name,prefecture,city,address,phone,business_hours,official_url,online_url,oricon_target,billboard_status,is_active,store_type,latitude,longitude,coordinate_precision,coordinate_address")
           .order("id").range(offset, offset + 999);
         if (result.error) throw new Error("店舗情報を取得できませんでした。");
         stores.push(...result.data as DirectoryRow[]);

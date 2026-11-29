@@ -73,3 +73,10 @@ test('directory loader reads beyond 1,000 DB rows and works when the coordinate 
     if(oldKey===undefined)delete process.env.SUPABASE_SERVICE_ROLE_KEY;else process.env.SUPABASE_SERVICE_ROLE_KEY=oldKey;
   }
 });
+
+test('new DB coordinates are used even without the old directory record',()=>{
+ const row={...store(1252,'HMVららぽーと堺',{address:'大阪府堺市美原区黒山22番1'}),is_active:true,store_type:'physical',coordinate_address:'大阪府堺市美原区黒山22番1',latitude:34.5410071,longitude:135.5601934,coordinate_precision:8};
+ const result=mergeDirectory({stores:[],online_stores:[]},[row]);
+ assert.equal(result.stores[0].latitude,34.5410071);assert.equal(result.stores[0].longitude,135.5601934);
+ assert.equal(mergeDirectory({stores:[],online_stores:[]},[{...row,address:'移転先'}]).stores[0].latitude,null);
+});

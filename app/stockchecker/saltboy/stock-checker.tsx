@@ -365,7 +365,7 @@ function StoreCard({
             KAITO直筆コメント
           </p>}
           <div className="salt-store-meta">
-            <span>{online ? "🛒 オンラインショップ" : `📍 ${store.prefecture}${store.city ? ` ${store.city}` : ""}${distance !== null ? ` · ${distance.toFixed(1)} km` : ""}`}</span>
+            <span>{online ? "🛒 オンラインショップ" : `📍 ${store.prefecture}${store.city ? ` ${store.city}` : ""}${distance !== null ? ` · ${store.coordinate_precision === 3 ? "約" : ""}${distance.toFixed(1)} km` : ""}`}</span>
             {!online && store.business_hours && <strong>🕒 営業時間: {store.business_hours}</strong>}
           </div>
         </div>
