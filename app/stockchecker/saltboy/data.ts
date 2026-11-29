@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { mergeDirectory, type DirectoryRow } from "./directory-model";
 import { parseShippingEstimate, type ShippingEstimate } from "./shipping-estimate";
 import { stockKey, type PurchaseVariant } from "./purchase-variants";
 import type { FirstWeekSettings, RetailerRule } from "./first-week-model";
@@ -55,24 +56,34 @@ export type Directory = {
 
 export const directoryUrl = "https://studio.kp-music-data.workers.dev/stores/data.json";
 
-export async function loadDirectory() {
-  const response = await fetch(directoryUrl, {
-    next: { revalidate: 300 },
-    signal: AbortSignal.timeout(10000),
-  });
-  if (!response.ok) throw new Error("店舗情報を取得できませんでした。");
-  const directory = (await response.json()) as Directory;
-  if (!Array.isArray(directory.stores) || !Array.isArray(directory.online_stores)) {
-    throw new Error("店舗情報の形式が変わりました。");
-  }
-  const hidden = new Set<number>();
-  for (let offset=0; ;offset+=1000) {
-    const result=await inventoryDb().from("stores").select("id").eq("is_active",false).order("id").range(offset,offset+999);
-    if (result.error) throw new Error("店舗の公開設定を取得できませんでした。");
-    for (const row of result.data) hidden.add(row.id);
-    if (result.data.length<1000) break;
-  }
-  return { stores:directory.stores.filter((store)=>!hidden.has(store.id)), online_stores:directory.online_stores.filter((store)=>!hidden.has(store.id)) };
+export async function loadDirectory(): Promise<Directory> {
+  const [directory, rows] = await Promise.all([
+    (async (): Promise<Directory> => {
+      try {
+        const response = await fetch(directoryUrl, { next: { revalidate: 300 }, signal: AbortSignal.timeout(10000) });
+        if (response.ok) {
+          const value = await response.json() as Directory;
+          if (Array.isArray(value.stores) && Array.isArray(value.online_stores)) return value;
+        }
+      } catch {
+        // Coordinates are optional; current store records always come from the DB.
+      }
+      return { stores: [], online_stores: [] };
+    })(),
+    (async () => {
+      const db = inventoryDb();
+      const stores: DirectoryRow[] = [];
+      for (let offset = 0; ; offset += 1000) {
+        const result = await db.from("stores")
+          .select("id,name,chain_name,prefecture,city,address,phone,business_hours,official_url,online_url,oricon_target,billboard_status,is_active,store_type")
+          .order("id").range(offset, offset + 999);
+        if (result.error) throw new Error("店舗情報を取得できませんでした。");
+        stores.push(...result.data as DirectoryRow[]);
+        if (result.data.length < 1000) return stores;
+      }
+    })(),
+  ]);
+  return mergeDirectory(directory, rows);
 }
 
 export function inventoryDb() {

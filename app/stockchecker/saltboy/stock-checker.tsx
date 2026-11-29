@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { matchesStoreQuery } from "./store-search";
 import { supabase } from "@/app/lib/supabase";
 import type { FirstWeek, Inventory, Product, SaltInventory, Store } from "./data";
 import { AMAZON_JAPAN_STORE_ID, RAKUTEN_BOOKS_STORE_ID, purchaseLabel, stockKey, type PurchaseVariant } from "./purchase-variants";
@@ -604,7 +605,6 @@ export default function StockChecker({ physical, online, inventory }: {
   }, [reportStore]);
 
   const matches = useMemo(() => {
-    const term = normalize(query);
     const stores = (mode === "physical" ? physical : online).filter((store) =>
       (!prefecture || mode === "online" || store.prefecture === prefecture)
       && (mode !== "physical" || !handwrittenOnly || hasKaitoHandwrittenComment(store.id))
@@ -613,7 +613,7 @@ export default function StockChecker({ physical, online, inventory }: {
       && (activeFirstWeekFilter === "all" || getListings(store, inventory?.products ?? [], true).some(({ product, variant }) =>
         matchesStockFilters(reports.get(stockKey(store.id, product.id, variant)), stockOnly, activeFirstWeekFilter,
           listingFirstWeek(reports.get(stockKey(store.id, product.id, variant)), store.id, product.id, variant, inventory)?.result)))
-      && (!term || normalize([displayName(store), store.prefecture, store.city, store.address].join(" ")).includes(term))
+      && matchesStoreQuery(store, query)
     ).map((store) => ({ store, distance: mode === "physical" && location ? distanceKm(location.lat, location.lng, store) : null }));
     if (mode === "physical" && largeStoresOnly) {
       const matchingStores = new Map(stores.map((entry) => [entry.store.id, entry]));
