@@ -11,6 +11,9 @@ import SaltBoyAdmin from "./salt-boy-admin";
 import HideStoreAction from "./hide-store-action";
 import { updateStoreCoordinates, parseManualCoordinates } from "./store-coordinates";
 import CoordinateInputs from "./coordinate-inputs";
+import BillboardInfoRequestsTab from "./billboard-requests";
+import StoreCutoffAction from "./store-cutoff-action";
+import LegacyBillboardAction from "./legacy-billboard-action";
 
 type InventoryReport = {
   id: number;
@@ -89,6 +92,8 @@ type StoreRequest = {
 };
 
 type BillboardInfoRequest = {
+  detail: string;
+  source_store_info_id: number | null;
   id: number;
   store_id: number;
   proposed_status: "target" | "not_target";
@@ -150,6 +155,10 @@ type StoreInfoRequestAdmin = {
   confirmation_source_detail: string | null;
   updated_at: string;
 };
+
+function isSaltBoyCutoffRequest(request: Pick<StoreInfoRequestAdmin, "detail" | "request_type">) {
+  return request.detail.startsWith("[SALT BOY") && (request.request_type === "first_week_cutoff" || request.detail.startsWith("[SALT BOY・初週"));
+}
 
 type StoreInfoRequestChangeHistory = {
   id: number;
@@ -623,7 +632,7 @@ export default function AdminPage() {
         );
         return;
       }
-      setStoreInfoRequests((data ?? []) as StoreInfoRequestAdmin[]);
+      setStoreInfoRequests(((data ?? []) as StoreInfoRequestAdmin[]).filter((request) => request.detail.startsWith("[SALT BOY") && !(request.detail.startsWith("[SALT BOY・Billboard集計]") && request.status !== "pending")));
     }, []);
 
   const loadStoreInfoRequestHistory =
@@ -690,7 +699,7 @@ export default function AdminPage() {
   const loadBillboardInfoRequests =
     useCallback(async () => {
       const { data, error } = await supabase.rpc(
-        "get_billboard_info_requests_admin"
+        "salt_boy_get_billboard_info_requests_admin"
       );
 
       if (error) {
@@ -1696,7 +1705,7 @@ export default function AdminPage() {
   async function handleDeleteBillboardHistory(ids: number[]) {
     if (!ids.length) return;
     if (!window.confirm(`選択した${ids.length}件の処理済みBillboard情報履歴を完全に削除します。\nこの操作は元に戻せません。`)) return;
-    await runBulkRpc("bulk_delete_billboard_info_history_admin", { p_request_ids: ids }, `${ids.length}件のBillboard情報履歴を削除しました。`);
+    await runBulkRpc("salt_boy_delete_billboard_history_admin", { p_request_ids: ids }, `${ids.length}件のBillboard情報履歴を削除しました。`);
   }
 
   async function handleBulkCheckBugReports(ids: number[]) {
@@ -1808,7 +1817,7 @@ export default function AdminPage() {
     setMessage("");
     setErrorMessage("");
     const { error } = await supabase.rpc(
-      "withdraw_store_info_request_admin",
+      storeInfoRequests.some((request) => request.id === requestId && isSaltBoyCutoffRequest(request)) ? "salt_boy_withdraw_store_cutoff_request_admin" : "withdraw_store_info_request_admin",
       { p_request_id: requestId }
     );
     if (error) {
@@ -1889,8 +1898,8 @@ export default function AdminPage() {
     setErrorMessage("");
 
     const { error } = await supabase.rpc(
-      "approve_billboard_info_request_admin",
-      { p_request_id: request.id }
+      "salt_boy_review_billboard_info_request_admin",
+      { p_request_id: request.id, p_approve: true }
     );
 
     if (error) {
@@ -1922,8 +1931,8 @@ export default function AdminPage() {
     setErrorMessage("");
 
     const { error } = await supabase.rpc(
-      "reject_billboard_info_request_admin",
-      { p_request_id: request.id }
+      "salt_boy_review_billboard_info_request_admin",
+      { p_request_id: request.id, p_approve: false }
     );
 
     if (error) {
@@ -2649,7 +2658,7 @@ export default function AdminPage() {
               {storeInfoSubTab === "store-info" ? (
                 <StoreInfoRequestsAdminTab stores={stores} onStoreHidden={async () => { await Promise.all([loadStoreInfoRequests(), loadAdminData()]); }} requests={storeInfoRequests} history={storeInfoRequestHistory} products={products} onApprove={handleApproveStoreInfoRequest} onReject={handleRejectStoreInfoRequest} onUpdate={handleUpdateStoreInfoRequest} onWithdraw={handleWithdrawStoreInfoRequest} onDeleteProcessed={handleDeleteStoreInfoHistory} formatDate={formatDate} />
               ) : (
-                <BillboardInfoRequestsTab requests={billboardInfoRequests} stores={stores} processingId={billboardProcessingId} onApprove={handleApproveBillboardInfo} onReject={handleRejectBillboardInfo} onDeleteProcessed={handleDeleteBillboardHistory} formatDate={formatDate} />
+                <BillboardInfoRequestsTab onUpdated={loadAdminData} requests={billboardInfoRequests} stores={stores} processingId={billboardProcessingId} onApprove={handleApproveBillboardInfo} onReject={handleRejectBillboardInfo} onDeleteProcessed={handleDeleteBillboardHistory} formatDate={formatDate} />
               )}
             </div>
           ) : activeTab ===
@@ -2760,7 +2769,8 @@ function StoreInfoRequestsAdminTab({
   const allSelected = processedIds.length > 0 && processedIds.every((id) => selected.includes(id));
 
   function typeLabel(request: StoreInfoRequestAdmin) {
-    if (request.request_type === "billboard") return "Billboard集計情報";
+    if (isSaltBoyCutoffRequest(request)) return "初週集計の締め時間";
+    if (request.request_type === "billboard" || request.detail.startsWith("[SALT BOY・Billboard集計]")) return "Billboard集計情報";
     if (request.request_type === "first_week_cutoff") return "初週集計の締め時間";
     if (request.request_type === "online_product_first_week") return "商品別の発送・初週情報";
     return "その他店舗情報";
@@ -2892,6 +2902,8 @@ function StoreInfoRequestsAdminTab({
   }
 
   function card(request: StoreInfoRequestAdmin, processedRow = false) {
+    const saltCutoff = isSaltBoyCutoffRequest(request);
+    const legacyBillboard = request.detail.startsWith("[SALT BOY・Billboard集計]");
     const firstWeekLabel = statusLabel(request.proposed_first_week_status);
     const requestHistory = historyFor(request.id);
     const isEditing = editingId === request.id;
@@ -2933,7 +2945,7 @@ function StoreInfoRequestsAdminTab({
           </div>
         )}
 
-        {isEditing && (
+        {isEditing && !saltCutoff && !legacyBillboard && (
           <div className="mt-3 space-y-2 rounded-xl border border-[#d8cad7] bg-[#fbf7fa] p-3">
             <div className="font-bold text-[#5b486b]">編集</div>
             {request.request_type === "online_product_first_week" && (
@@ -2990,7 +3002,7 @@ function StoreInfoRequestsAdminTab({
           </div>
         )}
 
-        {request.request_type === "first_week_cutoff" &&
+        {!saltCutoff && request.request_type === "first_week_cutoff" &&
           (request.status === "pending" || request.status === "withdrawn") && (
             <div className="mt-3 rounded-xl border border-[#d8cad7] bg-[#fbf7fa] p-3">
               <div className="mb-2 text-sm font-bold text-[#5b486b]">公開する締め時間</div>
@@ -3033,21 +3045,21 @@ function StoreInfoRequestsAdminTab({
           )}
           {request.status === "pending" && (
             <>
-              <button
+              {!saltCutoff && !legacyBillboard && <button
                 type="button"
                 disabled={request.request_type === "first_week_cutoff" && !cutoffNote}
                 onClick={() => void onApprove(request.id, cutoffNote ?? undefined)}
                 className="rounded-xl bg-green-700 px-4 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {request.request_type === "other" ? "確認・処理済みにする" : "承認・反映"}
-              </button>
+              </button>}
               <button type="button" onClick={() => void onReject(request.id)} className="rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white">却下</button>
             </>
           )}
-          {request.status === "approved" && request.request_type !== "other" && (
+          {request.status === "approved" && (request.request_type !== "other" || saltCutoff) && (
             <button type="button" onClick={() => void onWithdraw(request.id)} className="rounded-xl bg-amber-600 px-4 py-2 text-sm font-bold text-white">公開を取り下げる</button>
           )}
-          {request.status === "withdrawn" && (
+          {request.status === "withdrawn" && !saltCutoff && (
             <button
               type="button"
               disabled={request.request_type === "first_week_cutoff" && !cutoffNote}
@@ -3060,6 +3072,10 @@ function StoreInfoRequestsAdminTab({
         </div>
 
         {request.request_type === "other" && request.detail.startsWith("[SALT BOY") && (request.status === "pending" || request.status === "approved") && <HideStoreAction key={String(stores.find((store) => store.id === request.store_id)?.is_active)} isActive={stores.find((store) => store.id === request.store_id)?.is_active} sourceType="store_info" sourceId={request.id} storeName={request.store_name} defaultNote={request.detail.replace(/^\[SALT BOY[^\]]*\]\s*/, "")} onHidden={onStoreHidden} />}
+
+        {legacyBillboard && request.status === "pending" && <LegacyBillboardAction sourceId={request.id} detail={request.detail} evidence={request.evidence} expanded={isEditing} onSaved={async () => { setEditingId(null); await onStoreHidden(); }} />}
+
+        {saltCutoff && request.status !== "rejected" && <StoreCutoffAction sourceType="store_info" sourceId={request.id} expanded={isEditing} onCancel={() => setEditingId(null)} onSaved={async () => { setEditingId(null); await onStoreHidden(); }} />}
 
         {processedRow && (
           <div className="mt-3 flex items-center gap-3 text-xs text-gray-500">
@@ -3215,6 +3231,7 @@ function StoreCommentsAdminTab({
               <div className="mt-3 whitespace-pre-wrap break-words rounded-xl bg-[#faf7fa] p-3 text-sm leading-6">
                 {comment.body}
               </div>
+              {stores.find((store) => store.id === comment.store_id)?.store_type === "physical" && <StoreCutoffAction sourceType="store_comment" sourceId={comment.id} onSaved={onStoreHidden} />}
               <HideStoreAction key={String(stores.find((store) => store.id === comment.store_id)?.is_active)} isActive={stores.find((store) => store.id === comment.store_id)?.is_active} sourceType="store_comment" sourceId={comment.id} storeName={comment.store_name} defaultNote={comment.body} onHidden={onStoreHidden} />
             </div>
           ))
@@ -5177,13 +5194,6 @@ function BugInfo({
       </div>
     </div>
   );
-}
-
-function BillboardInfoRequestsTab({ requests, stores, processingId, onApprove, onReject, onDeleteProcessed, formatDate }: { requests: BillboardInfoRequest[]; stores: Store[]; processingId: number | null; onApprove: (request: BillboardInfoRequest) => void; onReject: (request: BillboardInfoRequest) => void; onDeleteProcessed: (ids: number[]) => void; formatDate: (value: string) => string; }) {
-  const [selected,setSelected]=useState<number[]>([]); const pending=requests.filter(x=>x.status==="pending"); const processed=requests.filter(x=>x.status!=="pending"); const ids=processed.map(x=>x.id); const all=ids.length>0&&ids.every(id=>selected.includes(id));
-  useEffect(()=>setSelected(c=>c.filter(id=>ids.includes(id))),[requests]); const toggle=(id:number)=>setSelected(c=>c.includes(id)?c.filter(x=>x!==id):[...c,id]); const storeName=(id:number)=>{const x=stores.find(s=>s.id===id);return x?getDisplayStoreName(x):`店舗ID ${id}`};
-  const card=(r:BillboardInfoRequest,selectable=false)=><article key={r.id} className="rounded-xl border border-[#e5d7e6] bg-white p-3"><div className="flex flex-wrap items-start justify-between gap-4"><div className="flex min-w-0 flex-1 items-start gap-3">{selectable&&<SelectionCheckbox checked={selected.includes(r.id)} onChange={()=>toggle(r.id)} label={`Billboard履歴 #${r.id} を選択`} />}<div className="min-w-0 flex-1"><div className="text-lg font-bold">{storeName(r.store_id)}</div><div className="mt-2"><span className="rounded-full bg-purple-100 px-3 py-1 text-xs font-bold text-purple-800">{r.proposed_status==="target"?"Billboard 対象":"Billboard 対象外"}</span>{r.status!=="pending"&&<span className={"ml-2 rounded-full px-3 py-1 text-xs font-bold "+(r.status==="approved"?"bg-green-100 text-green-700":"bg-red-100 text-red-700")}>{r.status==="approved"?"承認済み":"却下済み"}</span>}</div><div className="mt-3 text-sm font-bold text-gray-600">確認できるソースURL・エビデンス</div><div className="mt-1 whitespace-pre-wrap break-words rounded-xl bg-[#f8f4f7] p-3 text-sm">{r.evidence}</div><div className="mt-3 text-xs text-gray-500">受付: {formatDate(r.requested_at)}</div>{r.reviewed_at&&<div className="mt-1 text-xs text-gray-500">処理: {formatDate(r.reviewed_at)}</div>}</div></div>{r.status==="pending"&&<div className="flex gap-2"><button disabled={processingId===r.id} onClick={()=>onApprove(r)} className="rounded-xl bg-green-700 px-5 py-3 font-bold text-white">内容確認済み・反映</button><button disabled={processingId===r.id} onClick={()=>onReject(r)} className="rounded-xl bg-red-600 px-5 py-3 font-bold text-white">却下</button></div>}</div></article>;
-  return <div className="mt-3"><h2 className="text-2xl font-bold">📊 Billboard情報提供</h2><p className="mt-2 text-gray-500">以前のBillboard情報提供機能から送信された履歴です。未処理のものがある場合はこちらで確認してください。</p>{!pending.length?<div className="mt-3 rounded-xl border border-green-200 bg-green-50 p-3 text-center font-bold text-green-700">未処理のBillboard情報提供はありません。</div>:<div className="mt-3 space-y-2">{pending.map(r=>card(r))}</div>}<details className="mt-4 rounded-xl border border-gray-200 bg-gray-50"><summary className="cursor-pointer px-5 py-4 font-bold text-gray-600">処理済みの履歴 ({processed.length}件)</summary><div className="border-t border-gray-200 p-3">{processed.length>0&&<BulkSelectionBar count={selected.length} allSelected={all} onToggleAll={()=>setSelected(all?[]:ids)}><button disabled={!selected.length} onClick={()=>onDeleteProcessed(selected)} className="rounded-xl bg-red-700 px-4 py-2 font-bold text-white disabled:opacity-40">選択した履歴を完全削除</button></BulkSelectionBar>}<div className="mt-3 space-y-2">{processed.length?processed.map(r=>card(r,true)):<div className="py-3 text-center text-sm text-gray-500">処理済みの履歴はありません。</div>}</div></div></details></div>;
 }
 
 function StoreRequestsTab({

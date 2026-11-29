@@ -62,6 +62,7 @@ function SupportForm({ children, send, onReset, successMessage, submitLabel = "�
 
 export function StoreContribution({ store, online, onInventoryReport }: { store: Store; online: boolean; onInventoryReport?: () => void }) {
   const [detailText, setDetailText] = useState("");
+  const [category, setCategory] = useState(online ? "その他" : "初週集計の締め時間");
   const stockLike = /在庫\s*(あり|なし|有り|無し|[0-9０-９])|[0-9０-９]+\s*枚|売り?切れ|完売|再?入荷|発送予定|お届け予定/.test(detailText);
   const canReportBillboard = store.billboard_status !== "target" && store.billboard_status !== "not_target";
   return (
@@ -78,13 +79,17 @@ export function StoreContribution({ store, online, onInventoryReport }: { store:
         if (category === "Billboard集計" && !canReportBillboard) {
           throw new Error("この店舗のBillboard集計は確認済みです。");
         }
-        if (!detail || (category === "Billboard集計" && !evidence)) {
+        if (!detail || (category !== "その他" && !evidence)) {
           throw new Error("提供する内容と、必要な確認方法を入力してください。");
         }
-        // Route campaign-specific reports to manual review in the existing queue.
+        if (category === "Billboard集計") {
+          const proposed = field(data, "billboardStatus");
+          if (proposed !== "target" && proposed !== "not_target") throw new Error("Billboardの対象・対象外を選択してください。");
+          return supabase.rpc("salt_boy_submit_billboard_info_request", { p_store_id: store.id, p_proposed_status: proposed, p_detail: detail, p_evidence: evidence, p_client_id: clientId() });
+        }
         return supabase.rpc("submit_store_info_request_v2", {
           p_store_id: store.id,
-          p_request_type: "other",
+          p_request_type: category === "初週集計の締め時間" ? "first_week_cutoff" : "other",
           p_product_id: null,
           p_detail: `[SALT BOY・${category}] ${detail}`,
           p_evidence: evidence || null,
@@ -97,17 +102,16 @@ export function StoreContribution({ store, online, onInventoryReport }: { store:
           p_confirmation_source_detail: null,
         });
       }}>
-        <label>情報の種類<select name="category">
+        <label>情報の種類<select name="category" value={category} onChange={(event) => setCategory(event.target.value)}>
           {!online && <option>初週集計の締め時間</option>}
           {canReportBillboard && <option>Billboard集計</option>}
           <option>その他</option>
         </select></label>
+        {category === "Billboard集計" && <label><span>確認した集計対象 <strong className="salt-form-required">必須</strong></span><select name="billboardStatus" required defaultValue=""><option value="">選択してください</option><option value="target">Billboard対象</option><option value="not_target">Billboard対象外</option></select></label>}
         <label>提供する内容<textarea name="detail" value={detailText} onChange={(event) => setDetailText(event.target.value)} rows={2} maxLength={900} required placeholder={online ? "例: ショップの公式サイトのURLが変更されています" : "例: 初週集計は17時までと店舗で確認"} /></label>
         <p className="salt-contribution-notice">※在庫あり・在庫なし・枚数などの在庫情報は、こちらではなく「在庫投稿」からお願いします。{online && "発送・お届け目安も商品ごとに「在庫投稿」から入力できます。"}</p>
         {stockLike && <aside className="salt-caution" role="status"><p>在庫・入荷・発送についての情報でしょうか? 商品ごとの「在庫投稿」から共有できます。</p>{onInventoryReport && <button type="button" onClick={onInventoryReport}>この店舗の在庫投稿へ</button>}</aside>}
-        <label>確認方法・ソース<textarea name="evidence" rows={2} maxLength={1000} placeholder={online
-          ? (canReportBillboard ? "例: 公式案内のURL。Billboard情報の場合は確認方法・ソースが必須です。" : "例: 公式サイトのお知らせのURL")
-          : (canReportBillboard ? "例: 店頭で確認。Billboard情報の場合は必須です。" : "例: 公式ページURL、電話確認、店頭確認など")} /></label>
+        <label><span>確認方法・ソース {category !== "その他" && <strong className="salt-form-required">必須</strong>}</span><textarea name="evidence" rows={2} maxLength={1000} required={category !== "その他"} placeholder={category === "Billboard集計" ? "例: 店頭・電話で確認、公式の対象店案内URL" : category === "初週集計の締め時間" ? "例: 初週の締め時間を店員さんに確認、公式案内URL" : "例: 公式ページURL、電話確認、店頭確認など"} /></label>
       </SupportForm>
     </details>
   );
