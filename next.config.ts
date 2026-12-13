@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  async headers() {
+    return [{source: "/directory-contribution",headers: [{key:"Content-Security-Policy",value:"frame-ancestors 'self' https://studio.kp-music-data.workers.dev"}]}];
+  },
   async redirects() {
     return [
       {
