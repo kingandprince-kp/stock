@@ -181,6 +181,8 @@ function distanceKm(lat: number, lng: number, store: Store) {
   return 12742 * Math.asin(Math.sqrt(Math.min(1, a)));
 }
 
+function StoreMasterNotes({store}:{store:Store}){const label=store.cd_public_label==="none"?"":store.cd_public_label==="kp"||(!store.cd_public_label&&store.cd_handling_status==="genre_limited")?"KP関連の店頭取り扱いなし":store.cd_public_label==="attention"||store.cd_handling_status==="no_new_releases"?"取扱注意":"";const notes=[store.cd_handling_note&&{text:store.cd_handling_note,date:store.cd_handling_verified_at},store.salt_boy_release_note&&{text:store.salt_boy_release_note,date:null},store.directory_public_note&&{text:store.directory_public_note,date:store.directory_note_date}].filter(Boolean) as {text:string;date:string|null|undefined}[];return <>{label&&<div className="salt-badges"><span className="salt-badge" style={{background:"#FFF3CD",color:"#795500",border:"1px solid #D9B650"}}>{label}</span></div>}{store.cd_handling_needs_confirmation&&<div className="salt-badges"><span className="salt-badge" style={{background:"#EAF2FA",color:"#345B80",border:"1px solid #9BB8D3"}}>CD取り扱い要確認</span></div>}{notes.map((n,i)=><div key={i} style={{display:"flex",alignItems:"flex-start",gap:6,background:"#FFFBEB",borderLeft:"2px solid #D9B650",color:"#594B2C",fontSize:12,fontWeight:500,lineHeight:1.6,padding:"6px 8px",margin:"5px 0",minWidth:0,overflowWrap:"anywhere"}}><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{flexShrink:0,marginTop:3}}><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg><span style={{whiteSpace:"pre-wrap",minWidth:0}}>{n.text}{n.date&&<span style={{fontSize:11,color:"#796E56"}}> ({n.date.slice(0,10).replaceAll("-","/")})</span>}</span></div>)}</>;}
+
 function displayName(store: Store) {
   return store.chain_name && !normalize(store.name).includes(normalize(store.chain_name))
     ? `${store.chain_name} ${store.name}` : store.name;
@@ -375,6 +377,7 @@ function StoreCard({
           {store.billboard_status === "check_store" && <span className="salt-badge salt-badge-check">Billboard要確認</span>}
           {store.billboard_status === "not_target" && <span className="salt-badge salt-badge-not-target">Billboard対象外</span>}
         </div>
+        <StoreMasterNotes store={store} />
       </div>
 
       {online && store.id === AMAZON_JAPAN_STORE_ID && <p className="salt-amazon-notice">出荷元・販売元がどちらも<strong>Amazon.co.jp</strong>の商品かご確認ください。<strong>異なる店舗は集計非対象です。</strong></p>}
@@ -896,3 +899,4 @@ export default function StockChecker({ physical, online, inventory }: {
     </>
   );
 }
+
