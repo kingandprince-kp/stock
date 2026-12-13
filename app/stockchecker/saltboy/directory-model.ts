@@ -18,6 +18,14 @@ export function mergeDirectory(directory: Directory, rows: DirectoryRow[]): Dire
       && Number.isFinite(store.latitude) && Number.isFinite(store.longitude);
     const publicStore: Store = {
       ...store,
+      cd_public_label: old?.cd_public_label,
+      cd_handling_status: old?.cd_handling_status,
+      cd_handling_note: old?.cd_handling_note,
+      cd_handling_verified_at: old?.cd_handling_verified_at,
+      cd_handling_needs_confirmation: old?.cd_handling_needs_confirmation,
+      directory_public_note: old?.directory_public_note,
+      directory_note_date: old?.directory_note_date,
+      salt_boy_release_note: old?.salt_boy_release_note,
       latitude: currentPoint ? store.latitude : sameAddress ? old?.latitude ?? null : null,
       longitude: currentPoint ? store.longitude : sameAddress ? old?.longitude ?? null : null,
       coordinate_precision: currentPoint ? store.coordinate_precision : sameAddress ? old?.coordinate_precision : null,
@@ -26,3 +34,4 @@ export function mergeDirectory(directory: Directory, rows: DirectoryRow[]): Dire
   }
   return result;
 }
+
