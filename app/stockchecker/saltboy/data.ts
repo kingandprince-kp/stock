@@ -20,6 +20,14 @@ export type Store = {
   latitude?: number | null;
   longitude?: number | null;
   coordinate_precision?: number | null;
+  cd_public_label?: string | null;
+  cd_handling_status?: string | null;
+  cd_handling_note?: string | null;
+  cd_handling_verified_at?: string | null;
+  cd_handling_needs_confirmation?: boolean;
+  directory_public_note?: string | null;
+  directory_note_date?: string | null;
+  salt_boy_release_note?: string | null;
 };
 
 export type Product = { id: number; name: string; catalog_number: string };
@@ -61,7 +69,7 @@ export async function loadDirectory(): Promise<Directory> {
   const [directory, rows] = await Promise.all([
     (async (): Promise<Directory> => {
       try {
-        const response = await fetch(directoryUrl, { next: { revalidate: 300 }, signal: AbortSignal.timeout(10000) });
+        const response = await fetch(directoryUrl, { cache: "no-store", signal: AbortSignal.timeout(10000) });
         if (response.ok) {
           const value = await response.json() as Directory;
           if (Array.isArray(value.stores) && Array.isArray(value.online_stores)) return value;
@@ -142,3 +150,4 @@ export async function loadInventory(): Promise<SaltInventory> {
   }
   return { products: products.data as Product[], reports: [...latest.values()], recentReports, firstWeek: firstWeek.data as FirstWeek[], rules: rules.data as RetailerRule[], settings: settings.data as FirstWeekSettings | null };
 }
+
