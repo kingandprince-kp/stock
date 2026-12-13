@@ -8,6 +8,7 @@ import {
 } from "react";
 import { supabase } from "@/app/lib/supabase";
 import SaltBoyAdmin from "./salt-boy-admin";
+import DirectoryAdmin from "./directory-admin";
 import HideStoreAction from "./hide-store-action";
 import { updateStoreCoordinates, parseManualCoordinates } from "./store-coordinates";
 import CoordinateInputs from "./coordinate-inputs";
@@ -251,6 +252,7 @@ type AccessDaily = {
 };
 
 type AdminTab =
+  | "directory"
   | "reports"
   | "salt-boy"
   | "review"
@@ -2408,6 +2410,7 @@ export default function AdminPage() {
           </div>
 
           <div className="mt-4 grid grid-cols-2 gap-2 rounded-2xl bg-[#f5edf4] p-2 md:grid-cols-3 lg:grid-cols-7">
+            <AdminTabButton active={activeTab === "directory"} onClick={() => setActiveTab("directory")}>常設店舗情報</AdminTabButton>
             <AdminTabButton active={activeTab === "salt-boy"} onClick={() => setActiveTab("salt-boy")}>
               📋 投稿一覧
             </AdminTabButton>
@@ -2528,6 +2531,8 @@ export default function AdminPage() {
             <div className="mt-4">
               読み込み中…
             </div>
+          ) : activeTab === "directory" ? (
+            <DirectoryAdmin />
           ) : activeTab === "salt-boy" ? (
             <SaltBoyAdmin />
           ) : activeTab ===
