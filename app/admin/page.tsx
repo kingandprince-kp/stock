@@ -9,6 +9,7 @@ import {
 import { supabase } from "@/app/lib/supabase";
 import SaltBoyAdmin from "./salt-boy-admin";
 import DirectoryAdmin from "./directory-admin";
+import SubmissionIdentity, {SecurityRecords,DirectoryHistory,SubmissionHistory,useSubmissionSource} from "./submission-identity";
 import HideStoreAction from "./hide-store-action";
 import { updateStoreCoordinates, parseManualCoordinates } from "./store-coordinates";
 import CoordinateInputs from "./coordinate-inputs";
@@ -268,6 +269,7 @@ type AdminTab =
   | "sales";
 
 type RequestEdit = {
+  cdResult?:string;cdNote?:string;reviewReason?:string;
   manualLatitude: string;
   manualLongitude: string;
   requestId: number;
@@ -281,7 +283,7 @@ type RequestEdit = {
   businessHours: string;
   officialUrl: string;
   onlineUrl: string;
-  oriconTarget: boolean;
+  oriconTarget: boolean | null;
   billboardStatus:
     | "target"
     | "check_store"
@@ -623,6 +625,8 @@ export default function AdminPage() {
   // 店舗情報提供・店舗コメント
   // =========================================
 
+  const [directoryPending,setDirectoryPending]=useState(0);
+  useEffect(()=>{let live=true;const update=()=>{void supabase.from("directory_store_requests").select("id",{count:"exact",head:true}).eq("status","pending").then(({count})=>{if(live)setDirectoryPending(count||0);});};update();window.addEventListener("directory-reviewed",update);return()=>{live=false;window.removeEventListener("directory-reviewed",update);};},[]);
   const loadStoreInfoRequests =
     useCallback(async () => {
       const { data, error } = await supabase.rpc(
@@ -1303,11 +1307,12 @@ export default function AdminPage() {
       businessHours: "",
       officialUrl: "",
       onlineUrl: "",
-      oriconTarget: false,
+      oriconTarget: null,
       billboardStatus:
         "check_store",
     });
 
+    void supabase.rpc("directory_admin_records",{p_keys:["addition:"+request.id],p_limit:1}).then(({data})=>{const v=data?.rows?.[0]?.details?.provided;if(!v)return;setRequestEdit(old=>old?.requestId===request.id?{...old,phone:String(v.phone||old.phone),officialUrl:String(v.officialUrl||old.officialUrl),city:String(v.city||old.city)}:old);});
     setMessage("");
     setErrorMessage("");
   }
@@ -1372,8 +1377,9 @@ export default function AdminPage() {
 
     const { data: addedStoreId, error } =
       await supabase.rpc(
-        "approve_store_request_admin",
+        "directory_approve_addition",
         {
+          p_cd_result:requestEdit.cdResult||"unknown",p_cd_note:requestEdit.cdNote||"",p_reason:requestEdit.reviewReason?.trim()||"店舗追加の承認",
           p_request_id:
             requestEdit.requestId,
 
@@ -2411,6 +2417,7 @@ export default function AdminPage() {
 
           <div className="mt-4 grid grid-cols-2 gap-2 rounded-2xl bg-[#f5edf4] p-2 md:grid-cols-3 lg:grid-cols-7">
             <AdminTabButton active={activeTab === "directory"} onClick={() => setActiveTab("directory")}>常設店舗情報</AdminTabButton>
+            <AdminTabButton active={activeTab === "security"} onClick={() => setActiveTab("security")}>セキュリティ履歴</AdminTabButton>
             <AdminTabButton active={activeTab === "salt-boy"} onClick={() => setActiveTab("salt-boy")}>
               📋 投稿一覧
             </AdminTabButton>
@@ -2462,9 +2469,9 @@ export default function AdminPage() {
               }
             >
               📨 店舗情報
-              {pendingBillboardInfoCount + pendingStoreInfoCount > 0 && (
+              {pendingBillboardInfoCount + pendingStoreInfoCount + directoryPending > 0 && (
                 <span className="ml-2 rounded-full bg-red-500 px-2 py-0.5 text-xs text-white">
-                  {pendingBillboardInfoCount + pendingStoreInfoCount}
+                  {pendingBillboardInfoCount + pendingStoreInfoCount + directoryPending}
                 </span>
               )}
             </AdminTabButton>
@@ -2566,13 +2573,7 @@ export default function AdminPage() {
             />
           ) : activeTab ===
             "security" ? (
-            <SecurityEventsTab
-              events={securityEvents}
-              stores={stores}
-              products={products}
-              onDeleteSelected={handleDeleteSecurityEvents}
-              formatDate={formatDate}
-            />
+            <SecurityRecords />
           ) : activeTab ===
             "deletions" ? (
             <DeletionHistoryTab
@@ -2599,10 +2600,10 @@ export default function AdminPage() {
             />
           ) : activeTab ===
             "store-history" ? (
-            <StoreChangeHistoryTab
+            <><DirectoryHistory/><SubmissionHistory/><StoreChangeHistoryTab
               history={storeChangeHistory}
               formatDate={formatDate}
-            />
+            /></>
           ) : activeTab ===
             "store-comments" ? (
             <StoreCommentsAdminTab
@@ -2650,6 +2651,7 @@ export default function AdminPage() {
           ) : activeTab ===
             "store-info" ? (
             <div className="mt-2">
+              <DirectoryAdmin requestsOnly />
               <div className="sticky top-2 z-20 mb-3 grid grid-cols-2 gap-1 rounded-xl border border-[#dfd1dc] bg-white/95 p-1 shadow-sm backdrop-blur">
                 <button type="button" onClick={() => setStoreInfoSubTab("store-info")} className={`rounded-lg px-2 py-2 text-xs font-bold ${storeInfoSubTab === "store-info" ? "bg-[#211d21] text-white" : "bg-[#f8f1f7] text-[#6f5368]"}`}>
                   📨 店舗情報提供
@@ -3173,6 +3175,7 @@ function StoreCommentsAdminTab({
   formatDate: (value: string) => string;
 }) {
   const [search, setSearch] = useState("");
+  const [sourceComments,commentSourceControl]=useSubmissionSource("comment",comments);comments=sourceComments;
   const visible = comments.filter((comment) => {
     const q = search.trim().toLowerCase();
     return (
@@ -3186,7 +3189,7 @@ function StoreCommentsAdminTab({
     <div className="mt-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-bold">💬 店舗コメント管理</h2>
+          <h2 className="text-2xl font-bold">💬 店舗コメント管理</h2>{commentSourceControl}
           <p className="mt-1 text-sm text-gray-600">
             実店舗・オンラインショップに投稿されたコメントを確認できます。
           </p>
@@ -3212,7 +3215,7 @@ function StoreCommentsAdminTab({
                 <div>
                   <div className="font-bold">{comment.store_name}</div>
                   <div className="mt-1 text-xs text-gray-500">
-                    #{comment.id} / {formatDate(comment.created_at)}
+                    #{comment.id} / {formatDate(comment.created_at)}<SubmissionIdentity kind="comment" id={comment.id}/>
                   </div>
                 </div>
                 {comment.is_deleted ? (
@@ -4981,12 +4984,13 @@ function SecurityValue({
 }
 
 function BugReportsTab({ reports, checkingId, onCheck, onBulkCheck, onDeleteSelected, formatDate }: { reports: BugReport[]; checkingId: number | null; onCheck: (report: BugReport) => void; onBulkCheck: (ids: number[]) => void; onDeleteSelected: (ids: number[]) => void; formatDate: (value: string) => string; }) {
+  const [sourceBugs,bugSourceControl]=useSubmissionSource("bug",reports);reports=sourceBugs;
   const [imageUrls,setImageUrls]=useState<Record<string,string>>({}); const [selected,setSelected]=useState<number[]>([]); const unchecked=useMemo(()=>reports.filter(r=>!r.checked_at),[reports]); const checked=useMemo(()=>reports.filter(r=>Boolean(r.checked_at)),[reports]); const ids=reports.map(r=>r.id); const all=ids.length>0&&ids.every(id=>selected.includes(id)); const selectedUnchecked=selected.filter(id=>unchecked.some(r=>r.id===id));
   useEffect(()=>setSelected(c=>c.filter(id=>ids.includes(id))),[reports]); const toggle=(id:number)=>setSelected(c=>c.includes(id)?c.filter(x=>x!==id):[...c,id]);
   useEffect(()=>{let cancelled=false;async function load(){const paths=Array.from(new Set(reports.flatMap(r=>Array.isArray(r.image_urls)&&r.image_urls.length?r.image_urls:r.image_url?[r.image_url]:[])));const next:Record<string,string>={};await Promise.all(paths.map(async path=>{const {data,error}=await supabase.storage.from("bug-report-images").createSignedUrl(path,3600);if(!error&&data?.signedUrl)next[path]=data.signedUrl}));if(!cancelled)setImageUrls(next)}load();return()=>{cancelled=true}},[reports]);
   if(!reports.length)return <div className="mt-4 rounded-xl border border-dashed border-gray-300 p-8 text-center text-gray-500">不具合・要望はありません。</div>;
   const wrapped=(r:BugReport,done:boolean)=><div key={r.id} className="flex items-start gap-3"><div className="pt-4"><SelectionCheckbox checked={selected.includes(r.id)} onChange={()=>toggle(r.id)} label={`不具合・要望 #${r.id} を選択`} /></div><div className="min-w-0 flex-1"><BugReportCard report={r} imageUrls={imageUrls} checked={done} checking={checkingId===r.id} onCheck={()=>onCheck(r)} formatDate={formatDate}/></div></div>;
-  return <div className="mt-3"><h2 className="text-2xl font-bold">⚠️ 不具合・要望</h2><p className="mt-2 text-gray-500">未確認の報告だけを上に表示します。複数選択で一括確認・削除もできます。</p><div className="mt-3"><BulkSelectionBar count={selected.length} allSelected={all} onToggleAll={()=>setSelected(all?[]:ids)}><button disabled={!selectedUnchecked.length} onClick={()=>onBulkCheck(selectedUnchecked)} className="rounded-xl bg-green-700 px-4 py-2 font-bold text-white disabled:opacity-40">選択した未確認を一括確認済み</button><button disabled={!selected.length} onClick={()=>onDeleteSelected(selected)} className="rounded-xl bg-red-700 px-4 py-2 font-bold text-white disabled:opacity-40">選択した報告を完全削除</button></BulkSelectionBar></div>{!unchecked.length?<div className="mt-4 rounded-xl border border-green-200 bg-green-50 p-3 text-center font-bold text-green-700">未確認の不具合・要望はありません。</div>:<div className="mt-4 space-y-2">{unchecked.map(r=>wrapped(r,false))}</div>}{checked.length>0&&<details className="mt-4 rounded-xl border border-gray-200 bg-gray-50"><summary className="cursor-pointer px-5 py-4 font-bold text-gray-600">✓ 確認済みの報告 ({checked.length}件)</summary><div className="space-y-2 border-t border-gray-200 p-3">{checked.map(r=>wrapped(r,true))}</div></details>}</div>;
+  return <div className="mt-3"><h2 className="text-2xl font-bold">⚠️ 不具合・要望</h2>{bugSourceControl}<p className="mt-2 text-gray-500">未確認の報告だけを上に表示します。複数選択で一括確認・削除もできます。</p><div className="mt-3"><BulkSelectionBar count={selected.length} allSelected={all} onToggleAll={()=>setSelected(all?[]:ids)}><button disabled={!selectedUnchecked.length} onClick={()=>onBulkCheck(selectedUnchecked)} className="rounded-xl bg-green-700 px-4 py-2 font-bold text-white disabled:opacity-40">選択した未確認を一括確認済み</button><button disabled={!selected.length} onClick={()=>onDeleteSelected(selected)} className="rounded-xl bg-red-700 px-4 py-2 font-bold text-white disabled:opacity-40">選択した報告を完全削除</button></BulkSelectionBar></div>{!unchecked.length?<div className="mt-4 rounded-xl border border-green-200 bg-green-50 p-3 text-center font-bold text-green-700">未確認の不具合・要望はありません。</div>:<div className="mt-4 space-y-2">{unchecked.map(r=>wrapped(r,false))}</div>}{checked.length>0&&<details className="mt-4 rounded-xl border border-gray-200 bg-gray-50"><summary className="cursor-pointer px-5 py-4 font-bold text-gray-600">✓ 確認済みの報告 ({checked.length}件)</summary><div className="space-y-2 border-t border-gray-200 p-3">{checked.map(r=>wrapped(r,true))}</div></details>}</div>;
 }
 
 function BugReportCard({
@@ -5034,7 +5038,7 @@ function BugReportCard({
                 checked ? "text-gray-600" : "text-[#6d4966]"
               }`}>
                 報告 #{report.id}
-              </span>
+              </span><SubmissionIdentity kind="bug" id={report.id}/>
 
               {checked ? (
                 <span className="rounded-full bg-gray-200 px-2.5 py-1 text-xs font-bold text-gray-600">
@@ -5250,6 +5254,7 @@ function StoreRequestsTab({
     value: string
   ) => string;
 }) {
+  const [sourceRequests,requestSourceControl]=useSubmissionSource("addition",requests);requests=sourceRequests;
   const pendingRequests = useMemo(
     () =>
       requests.filter(
@@ -5473,7 +5478,7 @@ const response = await fetch(
       <div className="mb-5">
         <h2 className="text-2xl font-bold">
           🏪 店舗追加リクエスト
-        </h2>
+        </h2>{requestSourceControl}
 
         <p className="mt-2 text-gray-500">
           未処理のリクエストだけを上に表示します。承認・却下後は履歴に移動します。
@@ -5521,6 +5526,7 @@ const response = await fetch(
                       )}
                     </div>
 
+                    <SubmissionIdentity kind="addition" id={request.id}/>
                     {request.comment && (
                       <div className="mt-3 rounded-xl bg-white p-3">
                         💬 {request.comment}
@@ -5791,7 +5797,7 @@ const response = await fetch(
                         }
                       />
 
-                      {edit.storeType === "physical" && <CoordinateInputs latitude={edit.manualLatitude} longitude={edit.manualLongitude} disabled={processingId === edit.requestId} onChange={(manualLatitude, manualLongitude) => setEdit({ ...edit, manualLatitude, manualLongitude })} />}
+                      <div className="space-y-2"><label className="block text-sm">CD取り扱いの確認結果<select className="block w-full rounded border p-2" value={edit.cdResult||"unknown"} onChange={e=>setEdit({...edit,cdResult:e.target.value})}>{Object.entries({unknown:"未確認 (掲載判定を自動変更しない)",available:"CD取り扱いあり",kp_unavailable:"KP関連の店頭取扱なし",anime_only:"アニメ関連CDのみ",no_new_releases:"新譜取り扱いなし",reservation_only:"予約販売のみ",order_only:"取り寄せのみ",no_cd:"CD全般の取り扱いなし (非表示)"}).map(([v,t])=><option key={v} value={v}>{t}</option>)}</select></label><label className="block text-sm">公開注記 (任意)<input className="block w-full rounded border p-2" maxLength={1000} value={edit.cdNote||""} onChange={e=>setEdit({...edit,cdNote:e.target.value})}/></label><label className="block text-sm">承認理由・管理メモ<input className="block w-full rounded border p-2" maxLength={2000} value={edit.reviewReason||""} placeholder="店舗追加の承認" onChange={e=>setEdit({...edit,reviewReason:e.target.value})}/></label></div>{edit.storeType === "physical" && <CoordinateInputs latitude={edit.manualLatitude} longitude={edit.manualLongitude} disabled={processingId === edit.requestId} onChange={(manualLatitude, manualLongitude) => setEdit({ ...edit, manualLatitude, manualLongitude })} />}
 
                       <AdminInput
                         label="電話番号"
@@ -5845,21 +5851,18 @@ const response = await fetch(
 
                         <select
                           value={
-                            edit.oriconTarget
-                              ? "true"
-                              : "false"
+                            edit.oriconTarget===null?"unknown":edit.oriconTarget?"true":"false"
                           }
                           onChange={(event) =>
                             setEdit({
                               ...edit,
                               oriconTarget:
-                                event.target
-                                  .value === "true",
+                                event.target.value === "unknown"?null:event.target.value === "true",
                             })
                           }
                           className="w-full rounded-xl border border-[#d9c9d8] bg-white p-3"
                         >
-                          <option value="false">
+                          <option value="unknown">不明</option><option value="false">
                             対象外
                           </option>
                           <option value="true">
@@ -6692,3 +6695,4 @@ function normalizeStoreText(
       ""
     );
 }
+
