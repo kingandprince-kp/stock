@@ -999,55 +999,62 @@ export default function AdminPage() {
   // =========================================
 
   useEffect(() => {
-    async function checkLogin() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+    let active = true;
+    let receivedAuthEvent = false;
+    let loadedUserId: string | null = null;
 
-      if (user) {
-        setLoggedIn(true);
-        setUserEmail(user.email ?? "");
-        await loadAdminData();
-      }
-
+    // A focused tab can emit SIGNED_IN again or refresh its token for the same
+    // user. Do not unmount the current admin tab or clear its unsaved input.
+    function acceptUser(user: { id: string; email?: string | null }) {
+      if (!active) return;
+      setLoggedIn(true);
+      setUserEmail(user.email ?? "");
       setLoginLoading(false);
+      if (loadedUserId === user.id) return;
+      loadedUserId = user.id;
+      // Start data queries outside the auth callback to avoid holding its lock.
+      window.setTimeout(() => {
+        if (active && loadedUserId === user.id) void loadAdminData();
+      }, 0);
     }
 
-    checkLogin();
+    async function checkLogin() {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!active || receivedAuthEvent) return;
+      if (user) acceptUser(user);
+      else setLoginLoading(false);
+    }
 
-    const {
-      data: { subscription },
-    } =
-      supabase.auth.onAuthStateChange(
-        async (_event, session) => {
-          if (session?.user) {
-            setLoggedIn(true);
-
-            setUserEmail(
-              session.user.email ?? ""
-            );
-
-            await loadAdminData();
-          } else {
-            setLoggedIn(false);
-            setReports([]);
-            setReviewReports([]);
-            setSecurityEvents([]);
-            setDeletions([]);
-            setUserDeletions([]);
-            setStoreChangeHistory([]);
-            setStoreInfoRequests([]);
-            setStoreInfoRequestHistory([]);
-            setStoreComments([]);
-            setStoreRequests([]);
-            setBillboardInfoRequests([]);
-            setBugReports([]);
-            setSalesData(null);
-          }
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        if (!active) return;
+        receivedAuthEvent = true;
+        if (session?.user) {
+          acceptUser(session.user);
+        } else {
+          loadedUserId = null;
+          setLoginLoading(false);
+          setLoggedIn(false);
+          setReports([]);
+          setReviewReports([]);
+          setSecurityEvents([]);
+          setDeletions([]);
+          setUserDeletions([]);
+          setStoreChangeHistory([]);
+          setStoreInfoRequests([]);
+          setStoreInfoRequestHistory([]);
+          setStoreComments([]);
+          setStoreRequests([]);
+          setBillboardInfoRequests([]);
+          setBugReports([]);
+          setSalesData(null);
         }
-      );
+      }
+    );
+    void checkLogin();
 
     return () => {
+      active = false;
       subscription.unsubscribe();
     };
   }, [loadAdminData]);
