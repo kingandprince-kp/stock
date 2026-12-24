@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { supabase } from "@/app/lib/supabase";
@@ -506,8 +507,17 @@ export default function AdminPage() {
 
   const [coordinateProcessingId, setCoordinateProcessingId] = useState<number | null>(null);
 
-  const [requestEdit, setRequestEdit] =
+  const [requestEdit, setRequestEditState] =
     useState<RequestEdit | null>(null);
+  // Unsaved input stays separate for each request in this admin session.
+  const requestDrafts = useRef(new Map<number, RequestEdit>());
+  const requestEditRef = useRef<RequestEdit | null>(null);
+  const setRequestEdit = useCallback((action: React.SetStateAction<RequestEdit | null>) => {
+    const next = typeof action === "function" ? action(requestEditRef.current) : action;
+    if (next) requestDrafts.current.set(next.requestId, next);
+    requestEditRef.current = next;
+    setRequestEditState(next);
+  }, []);
 
   const [userEmail, setUserEmail] =
     useState("");
@@ -1011,6 +1021,7 @@ export default function AdminPage() {
       setUserEmail(user.email ?? "");
       setLoginLoading(false);
       if (loadedUserId === user.id) return;
+      if (loadedUserId !== null) { requestDrafts.current.clear(); setRequestEdit(null); }
       loadedUserId = user.id;
       // Start data queries outside the auth callback to avoid holding its lock.
       window.setTimeout(() => {
@@ -1045,6 +1056,8 @@ export default function AdminPage() {
           setStoreInfoRequestHistory([]);
           setStoreComments([]);
           setStoreRequests([]);
+          requestDrafts.current.clear();
+          setRequestEdit(null);
           setBillboardInfoRequests([]);
           setBugReports([]);
           setSalesData(null);
@@ -1283,11 +1296,13 @@ export default function AdminPage() {
   function startRequestEdit(
     request: StoreRequest
   ) {
+    const saved = requestDrafts.current.get(request.id);
+    if (saved) { setRequestEdit(saved); return; }
     const online =
       request.prefecture ===
       "オンライン";
 
-    setRequestEdit({
+    const initial: RequestEdit = {
       requestId: request.id,
       manualLatitude: "",
       manualLongitude: "",
@@ -1317,9 +1332,22 @@ export default function AdminPage() {
       oriconTarget: null,
       billboardStatus:
         "check_store",
-    });
+    };
+    setRequestEdit(initial);
 
-    void supabase.rpc("directory_admin_records",{p_keys:["addition:"+request.id],p_limit:1}).then(({data})=>{const v=data?.rows?.[0]?.details?.provided;if(!v)return;setRequestEdit(old=>old?.requestId===request.id?{...old,address:String(v.address??old.address),phone:String(v.phone||old.phone),officialUrl:String(v.officialUrl||old.officialUrl),city:String(v.city||old.city)}:old);});
+    void supabase.rpc("directory_admin_records",{p_keys:["addition:"+request.id],p_limit:1}).then(({data})=>{
+      const v=data?.rows?.[0]?.details?.provided;
+      const draft=requestDrafts.current.get(request.id);
+      if(!v || !draft) return;
+      // Late source values must never overwrite the admin's edits.
+      const next={...draft};
+      if(draft.address===initial.address) next.address=String(v.address??draft.address);
+      if(draft.phone===initial.phone) next.phone=String(v.phone||draft.phone);
+      if(draft.officialUrl===initial.officialUrl) next.officialUrl=String(v.officialUrl||draft.officialUrl);
+      if(draft.city===initial.city) next.city=String(v.city||draft.city);
+      requestDrafts.current.set(request.id,next);
+      if(requestEditRef.current?.requestId===request.id) setRequestEdit(next);
+    });
     setMessage("");
     setErrorMessage("");
   }
@@ -1459,7 +1487,7 @@ export default function AdminPage() {
       console.error(error);
 
       setErrorMessage(
-        `店舗を追加できませんでした: ${error.message}`
+        `店舗を追加できませんでした: ${error.message} (入力内容は保持されています)`
       );
 
       setRequestProcessingId(null);
@@ -1472,7 +1500,8 @@ export default function AdminPage() {
       try { coordinateMessage = await updateStoreCoordinates(Number(addedStoreId), manualPoint); }
       catch (cause) { coordinateError = cause instanceof Error ? cause.message : "座標を取得できませんでした。"; }
     }
-    setRequestEdit(null);
+    requestDrafts.current.delete(requestEdit.requestId);
+    if (requestEditRef.current?.requestId === requestEdit.requestId) setRequestEdit(null);
     await loadAdminData();
     setMessage("店舗を正式登録しました。" + coordinateMessage);
     if (coordinateError) setErrorMessage("店舗の登録は完了しましたが、" + coordinateError + " 店舗追加の処理済み履歴から座標を再取得できます。");
@@ -1519,8 +1548,9 @@ export default function AdminPage() {
       return;
     }
 
+    requestDrafts.current.delete(request.id);
     if (
-      requestEdit?.requestId ===
+      requestEditRef.current?.requestId ===
       request.id
     ) {
       setRequestEdit(null);
