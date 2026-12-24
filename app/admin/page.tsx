@@ -1319,7 +1319,7 @@ export default function AdminPage() {
         "check_store",
     });
 
-    void supabase.rpc("directory_admin_records",{p_keys:["addition:"+request.id],p_limit:1}).then(({data})=>{const v=data?.rows?.[0]?.details?.provided;if(!v)return;setRequestEdit(old=>old?.requestId===request.id?{...old,phone:String(v.phone||old.phone),officialUrl:String(v.officialUrl||old.officialUrl),city:String(v.city||old.city)}:old);});
+    void supabase.rpc("directory_admin_records",{p_keys:["addition:"+request.id],p_limit:1}).then(({data})=>{const v=data?.rows?.[0]?.details?.provided;if(!v)return;setRequestEdit(old=>old?.requestId===request.id?{...old,address:String(v.address??old.address),phone:String(v.phone||old.phone),officialUrl:String(v.officialUrl||old.officialUrl),city:String(v.city||old.city)}:old);});
     setMessage("");
     setErrorMessage("");
   }
@@ -6702,4 +6702,5 @@ function normalizeStoreText(
       ""
     );
 }
+
 
